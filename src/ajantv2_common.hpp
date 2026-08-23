@@ -19,6 +19,11 @@ enum PixelFormat {
   PIXEL_FORMAT_8BIT_YCBCR = NTV2_FBF_8BIT_YCBCR,
   PIXEL_FORMAT_10BIT_YCBCR = NTV2_FBF_10BIT_YCBCR,
   PIXEL_FORMAT_ABGR = NTV2_FBF_ABGR,
+  PIXEL_FORMAT_10BIT_RGB = NTV2_FBF_10BIT_RGB,
+};
+
+enum InputSource {
+  INPUT_SOURCE_AUTO = -1,
 };
 
 enum OutputDestination {
@@ -50,4 +55,5 @@ inline NTV2InputSource channel_to_input_source(NTV2Channel p_channel) {
 } // namespace godot
 
 VARIANT_ENUM_CAST(godot::aja::PixelFormat);
+VARIANT_ENUM_CAST(godot::aja::InputSource);
 VARIANT_ENUM_CAST(godot::aja::OutputDestination);

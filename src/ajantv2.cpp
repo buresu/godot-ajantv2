@@ -32,6 +32,8 @@ void AJAVideoSystems::_bind_methods() {
                        &AJAVideoSystems::get_video_formats);
   ClassDB::bind_method(D_METHOD("get_pixel_formats", "device_index"),
                        &AJAVideoSystems::get_pixel_formats);
+  ClassDB::bind_method(D_METHOD("get_input_sources", "device_index"),
+                       &AJAVideoSystems::get_input_sources);
   ClassDB::bind_method(D_METHOD("get_output_destinations", "device_index"),
                        &AJAVideoSystems::get_output_destinations);
 
@@ -39,7 +41,10 @@ void AJAVideoSystems::_bind_methods() {
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_8BIT_YCBCR);
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_10BIT_YCBCR);
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_ABGR);
+  BIND_ENUM_CONSTANT(PIXEL_FORMAT_10BIT_RGB);
+  BIND_ENUM_CONSTANT(INPUT_SOURCE_AUTO);
   BIND_ENUM_CONSTANT(OUTPUT_DESTINATION_AUTO);
+  BIND_CONSTANT(VIDEO_FORMAT_AUTO);
 }
 
 void AJAVideoSystems::_clear_devices() { _devices.clear(); }
@@ -86,6 +91,11 @@ Array AJAVideoSystems::get_video_formats(int p_device_index) const {
 Array AJAVideoSystems::get_pixel_formats(int p_device_index) const {
   Ref<AJADevice> device = get_device(p_device_index);
   return device.is_valid() ? device->get_pixel_formats() : Array();
+}
+
+Array AJAVideoSystems::get_input_sources(int p_device_index) const {
+  Ref<AJADevice> device = get_device(p_device_index);
+  return device.is_valid() ? device->get_input_sources() : Array();
 }
 
 Array AJAVideoSystems::get_output_destinations(int p_device_index) const {

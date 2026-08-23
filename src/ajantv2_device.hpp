@@ -28,7 +28,10 @@ public:
   Dictionary to_dictionary() const;
   Array get_video_formats() const;
   Array get_pixel_formats() const;
+  Array get_input_sources() const;
   Array get_output_destinations() const;
+  bool can_input_pixel_format(int64_t p_input_source,
+                              int64_t p_pixel_format) const;
   bool can_output_pixel_format(int p_channel, int64_t p_pixel_format) const;
 
 protected:
@@ -45,8 +48,10 @@ private:
   bool _supports_8bit_ycbcr = false;
   bool _supports_10bit_ycbcr = false;
   bool _supports_abgr = false;
+  bool _supports_10bit_rgb = false;
   int _num_cscs = 0;
   Array _video_formats;
+  Array _input_sources;
   Array _output_destinations;
 };
 

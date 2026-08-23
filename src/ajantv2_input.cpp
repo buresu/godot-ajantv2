@@ -10,9 +10,57 @@
 #include <ajabase/system/process.h>
 #include <ntv2signalrouter.h>
 
+#include <cstring>
+#include <vector>
+
 #include "ajantv2.hpp"
 
 using namespace godot;
+
+namespace {
+
+NTV2InputSource choose_input_source(CNTV2Card &card, int64_t requested_source,
+                                    int legacy_channel) {
+  NTV2InputSourceSet sources;
+  NTV2DeviceGetSupportedInputSources(card.GetDeviceID(), sources,
+                                     NTV2_IOKINDS_ALL);
+  for (auto it = sources.begin(); it != sources.end();) {
+    if (!NTV2_INPUT_SOURCE_IS_SDI(*it) && !NTV2_INPUT_SOURCE_IS_HDMI(*it)) {
+      it = sources.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  if (requested_source != aja::INPUT_SOURCE_AUTO) {
+    const NTV2InputSource requested = (NTV2InputSource)requested_source;
+    return sources.find(requested) != sources.end()
+               ? requested
+               : NTV2_INPUTSOURCE_INVALID;
+  }
+
+  const NTV2InputSource preferred = NTV2ChannelToInputSource(
+      aja::index_to_channel(legacy_channel), NTV2_IOKINDS_SDI);
+  if (sources.find(preferred) != sources.end() &&
+      NTV2_IS_VALID_VIDEO_FORMAT(card.GetInputVideoFormat(preferred))) {
+    return preferred;
+  }
+  for (const NTV2InputSource source : sources) {
+    if (NTV2_IS_VALID_VIDEO_FORMAT(card.GetInputVideoFormat(source))) {
+      return source;
+    }
+  }
+  if (sources.find(preferred) != sources.end()) {
+    return preferred;
+  }
+  return sources.empty() ? NTV2_INPUTSOURCE_INVALID : *sources.begin();
+}
+
+String enum_label(String value) {
+  return value.replace(",", " ").replace(":", " ");
+}
+
+} // namespace
 
 // Convert an AJA UYVY (8-bit 4:2:2) frame buffer to RGBA in-place.
 // src_uyvy  = UYVY interleaved, row_bytes per line
@@ -39,8 +87,12 @@ AJAInput::~AJAInput() {
 }
 
 void AJAInput::_bind_methods() {
-  ClassDB::bind_method(D_METHOD("open", "device", "channel", "video_format"),
-                       &AJAInput::open, DEFVAL((int64_t)NTV2_FORMAT_UNKNOWN));
+  ClassDB::bind_method(
+      D_METHOD("open", "device", "channel", "video_format", "input_source",
+               "pixel_format"),
+      &AJAInput::open, DEFVAL((int64_t)NTV2_FORMAT_UNKNOWN),
+      DEFVAL((int64_t)aja::INPUT_SOURCE_AUTO),
+      DEFVAL((int64_t)aja::PIXEL_FORMAT_AUTO));
   ClassDB::bind_method(D_METHOD("close"), &AJAInput::close);
   ClassDB::bind_method(D_METHOD("is_open"), &AJAInput::is_open);
   ClassDB::bind_method(D_METHOD("is_enabled"), &AJAInput::is_enabled);
@@ -51,6 +103,24 @@ void AJAInput::_bind_methods() {
   ClassDB::bind_method(D_METHOD("get_channel"), &AJAInput::get_channel);
   ClassDB::bind_method(D_METHOD("set_channel", "channel"),
                        &AJAInput::set_channel);
+  ClassDB::bind_method(D_METHOD("get_input_source"),
+                       &AJAInput::get_input_source);
+  ClassDB::bind_method(D_METHOD("set_input_source", "input_source"),
+                       &AJAInput::set_input_source);
+  ClassDB::bind_method(D_METHOD("get_active_input_source"),
+                       &AJAInput::get_active_input_source);
+  ClassDB::bind_method(D_METHOD("get_video_format"),
+                       &AJAInput::get_video_format);
+  ClassDB::bind_method(D_METHOD("set_video_format", "video_format"),
+                       &AJAInput::set_video_format);
+  ClassDB::bind_method(D_METHOD("get_active_video_format"),
+                       &AJAInput::get_active_video_format);
+  ClassDB::bind_method(D_METHOD("get_pixel_format"),
+                       &AJAInput::get_pixel_format);
+  ClassDB::bind_method(D_METHOD("set_pixel_format", "pixel_format"),
+                       &AJAInput::set_pixel_format);
+  ClassDB::bind_method(D_METHOD("get_active_pixel_format"),
+                       &AJAInput::get_active_pixel_format);
   ClassDB::bind_method(D_METHOD("get_texture"), &AJAInput::get_texture);
   ClassDB::bind_method(D_METHOD("set_texture", "texture"),
                        &AJAInput::set_texture);
@@ -66,6 +136,15 @@ void AJAInput::_bind_methods() {
   ClassDB::add_property("AJAInput",
                         {Variant::INT, "channel", PROPERTY_HINT_ENUM},
                         "set_channel", "get_channel");
+  ClassDB::add_property("AJAInput",
+                        {Variant::INT, "input_source", PROPERTY_HINT_ENUM},
+                        "set_input_source", "get_input_source");
+  ClassDB::add_property("AJAInput",
+                        {Variant::INT, "video_format", PROPERTY_HINT_ENUM},
+                        "set_video_format", "get_video_format");
+  ClassDB::add_property("AJAInput",
+                        {Variant::INT, "pixel_format", PROPERTY_HINT_ENUM},
+                        "set_pixel_format", "get_pixel_format");
   ClassDB::add_property(
       "AJAInput",
       {Variant::OBJECT, "texture", PROPERTY_HINT_RESOURCE_TYPE, "ImageTexture"},
@@ -94,13 +173,26 @@ void AJAInput::_validate_property(PropertyInfo &p_property) const {
   } else if (name == "channel") {
     p_property.hint = PROPERTY_HINT_ENUM;
     p_property.hint_string = _get_channel_hint_string();
+  } else if (name == "input_source") {
+    p_property.hint = PROPERTY_HINT_ENUM;
+    p_property.hint_string = _get_input_source_hint_string();
+  } else if (name == "video_format") {
+    p_property.hint = PROPERTY_HINT_ENUM;
+    p_property.hint_string = _get_video_format_hint_string();
+  } else if (name == "pixel_format") {
+    p_property.hint = PROPERTY_HINT_ENUM;
+    p_property.hint_string = _get_pixel_format_hint_string();
   }
 }
 
-bool AJAInput::open(int p_device, int p_channel, int64_t p_video_format) {
+bool AJAInput::open(int p_device, int p_channel, int64_t p_video_format,
+                    int64_t p_input_source, int64_t p_pixel_format) {
   close();
   _device = p_device;
   _channel = p_channel;
+  _video_format = (NTV2VideoFormat)p_video_format;
+  _input_source = p_input_source;
+  _pixel_format = p_pixel_format;
 
   if (!CNTV2DeviceScanner::GetDeviceAtIndex((ULWord)p_device, _card)) {
     UtilityFunctions::printerr("[AJAInput] Could not open device ", p_device);
@@ -127,69 +219,182 @@ bool AJAInput::open(int p_device, int p_channel, int64_t p_video_format) {
     close();
     return false;
   }
+  _acquired = true;
   _card.SetTaskMode(NTV2_OEM_TASKS);
 
-  const NTV2Channel channel = aja::index_to_channel(_channel);
-  const NTV2InputSource input_source = aja::channel_to_input_source(channel);
+  _active_input_source =
+      choose_input_source(_card, _input_source, _channel);
+  if (!NTV2_IS_VALID_INPUT_SOURCE(_active_input_source)) {
+    UtilityFunctions::printerr("[AJAInput] Device does not support input source ",
+                               _input_source);
+    close();
+    return false;
+  }
+  _active_channel = NTV2InputSourceToChannel(_active_input_source);
+  _channel = (int)_active_channel;
+  if (!NTV2_IS_VALID_CHANNEL(_active_channel) ||
+      _channel >= (int)_card.features().GetNumFrameStores()) {
+    UtilityFunctions::printerr(
+        "[AJAInput] Input source has no corresponding frame store");
+    close();
+    return false;
+  }
+
+  const bool do_multi_format = _card.features().CanDoMultiFormat() &&
+                               !NTV2_INPUT_SOURCE_IS_HDMI(_active_input_source);
+  if (_card.features().CanDoMultiFormat()) {
+    _card.SetMultiFormatMode(do_multi_format);
+  }
 
   // Configure bidirectional SDI connector as input.
   if (_card.features().HasBiDirectionalSDI() &&
-      NTV2_INPUT_SOURCE_IS_SDI(input_source)) {
-    _card.SetSDITransmitEnable(channel, false);
+      NTV2_INPUT_SOURCE_IS_SDI(_active_input_source)) {
+    _card.SetSDITransmitEnable(_active_channel, false);
     _card.WaitForOutputVerticalInterrupt(NTV2_CHANNEL1, 10);
   }
 
   // Auto-detect or use specified video format.
-  NTV2VideoFormat fmt = (p_video_format != NTV2_FORMAT_UNKNOWN)
-                            ? (NTV2VideoFormat)p_video_format
-                            : _card.GetInputVideoFormat(input_source);
-  if (!NTV2_IS_VALID_VIDEO_FORMAT(fmt)) {
+  const NTV2VideoFormat detected_format =
+      _card.GetInputVideoFormat(_active_input_source);
+  _active_video_format = p_video_format != NTV2_FORMAT_UNKNOWN
+                             ? (NTV2VideoFormat)p_video_format
+                             : detected_format;
+  if (!NTV2_IS_VALID_VIDEO_FORMAT(_active_video_format) ||
+      !_card.features().CanDoVideoFormat(_active_video_format)) {
     UtilityFunctions::printerr("[AJAInput] No valid input signal on device ",
-                               p_device, " channel ", _channel);
+                               p_device, " input ",
+                               (int64_t)_active_input_source);
     close();
     return false;
   }
-  _video_format = fmt;
-  _card.SetVideoFormat(_video_format, false, false, channel);
-  _card.SetReference(NTV2_REFERENCE_FREERUN);
+  if (p_video_format != NTV2_FORMAT_UNKNOWN &&
+      NTV2_IS_VALID_VIDEO_FORMAT(detected_format) &&
+      detected_format != _active_video_format) {
+    UtilityFunctions::printerr(
+        "[AJAInput] Input format does not match selected video format");
+    close();
+    return false;
+  }
 
-  // Select pixel format: prefer ABGR (= Godot RGBA8, needs CSC) else UYVY.
-  const bool has_csc = (_card.features().GetNumCSCs() > 0);
-  _pixel_format = has_csc ? NTV2_FBF_ABGR : NTV2_FBF_8BIT_YCBCR;
+  bool input_is_rgb = false;
+  bool hdmi_converts_to_yuv = false;
+  NTV2HDMIBitDepth input_bit_depth = NTV2_INVALID_HDMIBitDepth;
+  if (NTV2_INPUT_SOURCE_IS_HDMI(_active_input_source)) {
+    const ULWord hdmi_version = NTV2DeviceGetHDMIVersion(_card.GetDeviceID());
+    NTV2LHIHDMIColorSpace input_color = NTV2_LHIHDMIColorSpaceYCbCr;
+    _card.GetHDMIInputColor(input_color, _active_channel);
+    input_is_rgb = input_color == NTV2_LHIHDMIColorSpaceRGB;
+    _card.GetHDMIInBitDepth(input_bit_depth, _active_channel);
+    if (hdmi_version == 1) {
+      // KONA LHi-class HDMI widgets convert RGB input to YCbCr internally;
+      // their RGB crosspoint is black even while RGB is reported on the wire.
+      hdmi_converts_to_yuv = true;
+      input_is_rgb = false;
+    }
+  }
+
+  const bool has_csc =
+      (int)_active_channel < (int)_card.features().GetNumCSCs();
+  const bool can_abgr =
+      _card.features().CanDoFrameBufferFormat(NTV2_FBF_ABGR) &&
+      (input_is_rgb || has_csc);
+  const bool can_rgb10 =
+      _card.features().CanDoFrameBufferFormat(NTV2_FBF_10BIT_RGB) &&
+      (input_is_rgb || has_csc);
+  const bool can_yuv8 =
+      _card.features().CanDoFrameBufferFormat(NTV2_FBF_8BIT_YCBCR) &&
+      (!input_is_rgb || has_csc);
+
+  if (_pixel_format == aja::PIXEL_FORMAT_AUTO) {
+    if (input_is_rgb && input_bit_depth == NTV2_HDMI10Bit && can_rgb10) {
+      _active_pixel_format = NTV2_FBF_10BIT_RGB;
+    } else if (input_is_rgb && can_abgr) {
+      _active_pixel_format = NTV2_FBF_ABGR;
+    } else if (can_yuv8) {
+      _active_pixel_format = NTV2_FBF_8BIT_YCBCR;
+    } else if (can_abgr) {
+      _active_pixel_format = NTV2_FBF_ABGR;
+    } else {
+      _active_pixel_format = NTV2_FBF_INVALID;
+    }
+  } else {
+    _active_pixel_format = (NTV2PixelFormat)_pixel_format;
+  }
+  if (hdmi_converts_to_yuv &&
+      _active_pixel_format != NTV2_FBF_8BIT_YCBCR && can_yuv8) {
+    UtilityFunctions::push_warning(
+        "[AJAInput] First-generation HDMI input captures the selected RGB "
+        "format through YUV8");
+    _active_pixel_format = NTV2_FBF_8BIT_YCBCR;
+  }
+  if (!NTV2_IS_VALID_FRAME_BUFFER_FORMAT(_active_pixel_format) ||
+      (_active_pixel_format == NTV2_FBF_ABGR && !can_abgr) ||
+      (_active_pixel_format == NTV2_FBF_10BIT_RGB && !can_rgb10) ||
+      (_active_pixel_format == NTV2_FBF_8BIT_YCBCR && !can_yuv8) ||
+      (_active_pixel_format != NTV2_FBF_ABGR &&
+       _active_pixel_format != NTV2_FBF_10BIT_RGB &&
+       _active_pixel_format != NTV2_FBF_8BIT_YCBCR)) {
+    UtilityFunctions::printerr("[AJAInput] Unsupported capture pixel format ",
+                               _pixel_format);
+    close();
+    return false;
+  }
 
   // Get raster dimensions.
-  NTV2FormatDescriptor fd(_video_format, _pixel_format);
+  NTV2FormatDescriptor fd(_active_video_format, _active_pixel_format,
+                          NTV2_VANCMODE_OFF);
+  if (!fd.IsValid()) {
+    UtilityFunctions::printerr("[AJAInput] Invalid format descriptor");
+    close();
+    return false;
+  }
   _width = (int)fd.GetRasterWidth();
-  _height = (int)fd.GetRasterHeight();
+  _height = (int)fd.GetRasterHeight(true);
+  _device_stride = (int)fd.GetBytesPerRow();
+  _transfer_bytes = (size_t)fd.GetTotalBytes();
+
+  _card.EnableChannel(_active_channel);
+  _card.SetVideoFormat(_active_video_format, false, false, _active_channel);
+  _card.SetVANCMode(NTV2_VANCMODE_OFF, _active_channel);
+  _card.SetReference(NTV2_REFERENCE_FREERUN);
+  _card.SetFrameBufferFormat(_active_channel, _active_pixel_format);
 
   // Set up signal routing.
-  _card.ClearRouting();
-  if (_pixel_format == NTV2_FBF_ABGR) {
-    // SDI → CSC (YCbCr→RGB) → FrameStore
-    _card.Connect(::GetCSCInputXptFromChannel(channel),
-                  ::GetSDIInputOutputXptFromChannel(channel));
-    _card.Connect(::GetFrameStoreInputXptFromChannel(channel),
-                  ::GetCSCOutputXptFromChannel(channel, false, true));
+  const bool frame_is_rgb = NTV2_IS_FBF_RGB(_active_pixel_format);
+  const NTV2OutputXptID source_output =
+      GetInputSourceOutputXpt(_active_input_source, false, input_is_rgb);
+  bool routed = false;
+  if (input_is_rgb != frame_is_rgb) {
+    routed =
+        _card.Connect(GetCSCInputXptFromChannel(_active_channel),
+                      source_output) &&
+        _card.Connect(GetFrameStoreInputXptFromChannel(_active_channel),
+                      GetCSCOutputXptFromChannel(_active_channel, false,
+                                                 frame_is_rgb));
   } else {
-    // SDI → FrameStore (raw YCbCr)
-    _card.Connect(::GetFrameStoreInputXptFromChannel(channel),
-                  ::GetSDIInputOutputXptFromChannel(channel));
+    routed = _card.Connect(GetFrameStoreInputXptFromChannel(_active_channel),
+                           source_output);
   }
-  _card.SetFrameBufferFormat(channel, _pixel_format);
-  _card.EnableChannel(channel);
-  _card.SetSDIInLevelBtoLevelAConversion(channel, false);
+  if (!routed) {
+    UtilityFunctions::printerr("[AJAInput] Could not route selected input");
+    close();
+    return false;
+  }
+  if (NTV2_INPUT_SOURCE_IS_SDI(_active_input_source)) {
+    _card.SetSDIInLevelBtoLevelAConversion(_active_channel, false);
+  }
 
   // Subscribe to input vertical event.
-  _card.EnableInputInterrupt(channel);
-  _card.SubscribeInputVerticalEvent(channel);
+  _card.EnableInputInterrupt(_active_channel);
+  _card.SubscribeInputVerticalEvent(_active_channel);
 
   // Initialise AutoCirculate (3 device frame buffers, no audio).
-  _card.AutoCirculateStop(channel);
-  if (!_card.AutoCirculateInitForInput(channel, 3, NTV2_AUDIOSYSTEM_INVALID,
-                                       0)) {
+  _card.AutoCirculateStop(_active_channel);
+  if (!_card.AutoCirculateInitForInput(_active_channel, 3,
+                                       NTV2_AUDIOSYSTEM_INVALID, 0)) {
     UtilityFunctions::printerr(
         "[AJAInput] AutoCirculateInitForInput failed for device ", p_device,
-        " channel ", _channel);
+        " input ", (int64_t)_active_input_source);
     close();
     return false;
   }
@@ -201,13 +406,13 @@ bool AJAInput::open(int p_device, int p_channel, int64_t p_video_format) {
     _texture_dirty = false;
   }
 
-  _start_capture_thread();
-
-  if (!_card.AutoCirculateStart(channel)) {
+  if (!_card.AutoCirculateStart(_active_channel)) {
     UtilityFunctions::printerr("[AJAInput] AutoCirculateStart failed");
     close();
     return false;
   }
+
+  _start_capture_thread();
 
   _open = true;
   _enabled = true;
@@ -218,11 +423,16 @@ void AJAInput::close() {
   _stop_capture_thread();
 
   if (_card.IsOpen()) {
-    const NTV2Channel channel = aja::index_to_channel(_channel);
-    _card.AutoCirculateStop(channel);
-    _card.UnsubscribeInputVerticalEvent(channel);
-    _card.ReleaseStreamForApplication(aja::kAppSignature,
-                                      int32_t(AJAProcess::GetPid()));
+    if (_acquired) {
+      if (NTV2_IS_VALID_INPUT_SOURCE(_active_input_source) &&
+          NTV2_IS_VALID_CHANNEL(_active_channel)) {
+        _card.AutoCirculateStop(_active_channel);
+        _card.UnsubscribeInputVerticalEvent(_active_channel);
+        _card.DisableChannel(_active_channel);
+      }
+      _card.ReleaseStreamForApplication(aja::kAppSignature,
+                                        int32_t(AJAProcess::GetPid()));
+    }
     _card.Close();
   }
 
@@ -234,9 +444,15 @@ void AJAInput::close() {
   }
 
   _open = false;
+  _acquired = false;
   _enabled = false;
+  _active_input_source = NTV2_INPUTSOURCE_INVALID;
+  _active_video_format = NTV2_FORMAT_UNKNOWN;
+  _active_pixel_format = NTV2_FBF_INVALID;
   _width = 0;
   _height = 0;
+  _device_stride = 0;
+  _transfer_bytes = 0;
 }
 
 bool AJAInput::is_open() const { return _open; }
@@ -248,7 +464,8 @@ void AJAInput::set_enabled(bool p_enabled) {
     return;
   }
   if (p_enabled) {
-    if (!open(_device, _channel)) {
+    if (!open(_device, _channel, (int64_t)_video_format, _input_source,
+              _pixel_format)) {
       _enabled = false;
     }
   } else {
@@ -277,6 +494,52 @@ void AJAInput::set_channel(int p_channel) {
   _restart_if_enabled();
 }
 
+int64_t AJAInput::get_input_source() const { return _input_source; }
+
+void AJAInput::set_input_source(int64_t p_input_source) {
+  if (_input_source == p_input_source) {
+    return;
+  }
+  _input_source = p_input_source;
+  notify_property_list_changed();
+  _restart_if_enabled();
+}
+
+int64_t AJAInput::get_active_input_source() const {
+  return _open ? (int64_t)_active_input_source
+               : (int64_t)aja::INPUT_SOURCE_AUTO;
+}
+
+int64_t AJAInput::get_video_format() const { return (int64_t)_video_format; }
+
+void AJAInput::set_video_format(int64_t p_video_format) {
+  if (_video_format == (NTV2VideoFormat)p_video_format) {
+    return;
+  }
+  _video_format = (NTV2VideoFormat)p_video_format;
+  _restart_if_enabled();
+}
+
+int64_t AJAInput::get_active_video_format() const {
+  return _open ? (int64_t)_active_video_format
+               : (int64_t)NTV2_FORMAT_UNKNOWN;
+}
+
+int64_t AJAInput::get_pixel_format() const { return _pixel_format; }
+
+void AJAInput::set_pixel_format(int64_t p_pixel_format) {
+  if (_pixel_format == p_pixel_format) {
+    return;
+  }
+  _pixel_format = p_pixel_format;
+  _restart_if_enabled();
+}
+
+int64_t AJAInput::get_active_pixel_format() const {
+  return _open ? (int64_t)_active_pixel_format
+               : (int64_t)aja::PIXEL_FORMAT_AUTO;
+}
+
 Ref<ImageTexture> AJAInput::get_texture() const { return _texture; }
 
 void AJAInput::set_texture(Ref<ImageTexture> p_texture) {
@@ -297,13 +560,11 @@ int AJAInput::get_width() const { return _width; }
 int AJAInput::get_height() const { return _height; }
 
 void AJAInput::_capture_thread_loop() {
-  const NTV2Channel channel = aja::index_to_channel(_channel);
+  const NTV2Channel channel = _active_channel;
   AUTOCIRCULATE_TRANSFER xfer;
 
   PackedByteArray transfer_buf;
-  transfer_buf.resize(_width * _height * (_pixel_format == NTV2_FBF_ABGR
-                                               ? 4
-                                               : 2)); // ABGR=4B, UYVY=2B/px
+  transfer_buf.resize((int64_t)_transfer_bytes);
   xfer.SetVideoBuffer(reinterpret_cast<PULWord>(transfer_buf.ptrw()),
                       (ULWord)transfer_buf.size());
 
@@ -313,7 +574,9 @@ void AJAInput::_capture_thread_loop() {
     _card.AutoCirculateGetStatus(channel, status);
 
     if (status.IsRunning() && status.HasAvailableInputFrame()) {
-      _card.AutoCirculateTransfer(channel, xfer);
+      if (!_card.AutoCirculateTransfer(channel, xfer)) {
+        continue;
+      }
 
       const uint8_t *src =
           reinterpret_cast<const uint8_t *>(transfer_buf.ptr());
@@ -325,13 +588,39 @@ void AJAInput::_capture_thread_loop() {
       uint8_t *dst = rgba.ptrw();
       bool ok = false;
 
-      if (_pixel_format == NTV2_FBF_ABGR) {
+      if (_active_pixel_format == NTV2_FBF_ABGR) {
         // ABGR in memory = R,G,B,A = Godot RGBA8. Direct copy.
-        memcpy(dst, src, (size_t)(w * h * 4));
+        for (int y = 0; y < h; ++y) {
+          const uint8_t *source_row =
+              src + (size_t)y * (size_t)_device_stride;
+          uint8_t *destination_row = dst + (size_t)y * (size_t)w * 4;
+          memcpy(destination_row, source_row, (size_t)w * 4);
+          // HDMI has no alpha channel; frame-store alpha can otherwise be 0.
+          for (int x = 0; x < w; ++x) {
+            destination_row[(size_t)x * 4 + 3] = 255;
+          }
+        }
+        ok = true;
+      } else if (_active_pixel_format == NTV2_FBF_10BIT_RGB) {
+        for (int y = 0; y < h; ++y) {
+          const uint32_t *source_row = reinterpret_cast<const uint32_t *>(
+              src + (size_t)y * (size_t)_device_stride);
+          uint8_t *destination_row = dst + (size_t)y * (size_t)w * 4;
+          for (int x = 0; x < w; ++x) {
+            const uint32_t rgb = source_row[x];
+            destination_row[(size_t)x * 4 + 0] =
+                (uint8_t)((rgb >> 2) & 0xff);
+            destination_row[(size_t)x * 4 + 1] =
+                (uint8_t)((rgb >> 12) & 0xff);
+            destination_row[(size_t)x * 4 + 2] =
+                (uint8_t)((rgb >> 22) & 0xff);
+            destination_row[(size_t)x * 4 + 3] = 255;
+          }
+        }
         ok = true;
       } else {
         // UYVY → RGBA via libyuv
-        ok = convert_uyvy_to_rgba(src, w * 2, dst, w, h);
+        ok = convert_uyvy_to_rgba(src, _device_stride, dst, w, h);
       }
 
       if (ok) {
@@ -426,7 +715,8 @@ void AJAInput::_restart_if_enabled() {
     return;
   }
   close();
-  if (!open(_device, _channel)) {
+  if (!open(_device, _channel, (int64_t)_video_format, _input_source,
+            _pixel_format)) {
     _enabled = false;
   }
 }
@@ -469,4 +759,69 @@ String AJAInput::_get_channel_hint_string() const {
     hint += "Channel " + String::num_int64(i + 1) + ":" + String::num_int64(i);
   }
   return hint.is_empty() ? "Channel 1:0" : hint;
+}
+
+String AJAInput::_get_input_source_hint_string() const {
+  String hint = "Auto (detect signal):" +
+                String::num_int64((int64_t)aja::INPUT_SOURCE_AUTO);
+  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
+  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
+  if (device.is_null()) {
+    return hint;
+  }
+  const Array sources = device->get_input_sources();
+  for (int i = 0; i < sources.size(); ++i) {
+    const Dictionary source = sources[i];
+    String name = source.get("name", String());
+    const String type = source.get("type", String());
+    if (!type.is_empty() && !name.begins_with(type)) {
+      name = type + String(" ") + name;
+    }
+    hint += "," + enum_label(name) + ":" +
+            String::num_int64(source.get("id", (int64_t)0));
+  }
+  return hint;
+}
+
+String AJAInput::_get_video_format_hint_string() const {
+  String hint = "Auto (detect signal):" +
+                String::num_int64((int64_t)NTV2_FORMAT_UNKNOWN);
+  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
+  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
+  if (device.is_null()) {
+    return hint;
+  }
+  const Array formats = device->get_video_formats();
+  for (int i = 0; i < formats.size(); ++i) {
+    const Dictionary format = formats[i];
+    String name = format.get("name", String());
+    if (name.is_empty()) {
+      name = String::num_int64((int64_t)format.get("width", 0)) + "x" +
+             String::num_int64((int64_t)format.get("height", 0));
+    }
+    hint += "," + enum_label(name) + ":" + String::num_int64(
+                format.get("id", (int64_t)NTV2_FORMAT_UNKNOWN));
+  }
+  return hint;
+}
+
+String AJAInput::_get_pixel_format_hint_string() const {
+  String hint = "Auto (match input):" +
+                String::num_int64((int64_t)aja::PIXEL_FORMAT_AUTO);
+  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
+  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
+  if (device.is_null()) {
+    return hint;
+  }
+  const Array formats = device->get_pixel_formats();
+  for (int i = 0; i < formats.size(); ++i) {
+    const Dictionary format = formats[i];
+    const int64_t id = format.get("id", (int64_t)aja::PIXEL_FORMAT_AUTO);
+    if (!device->can_input_pixel_format(_input_source, id)) {
+      continue;
+    }
+    hint += "," + enum_label(format.get("name", String())) + ":" +
+            String::num_int64(id);
+  }
+  return hint;
 }

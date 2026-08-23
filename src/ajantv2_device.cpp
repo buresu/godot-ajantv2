@@ -27,8 +27,13 @@ void AJADevice::_bind_methods() {
                        &AJADevice::get_video_formats);
   ClassDB::bind_method(D_METHOD("get_pixel_formats"),
                        &AJADevice::get_pixel_formats);
+  ClassDB::bind_method(D_METHOD("get_input_sources"),
+                       &AJADevice::get_input_sources);
   ClassDB::bind_method(D_METHOD("get_output_destinations"),
                        &AJADevice::get_output_destinations);
+  ClassDB::bind_method(
+      D_METHOD("can_input_pixel_format", "input_source", "pixel_format"),
+      &AJADevice::can_input_pixel_format);
   ClassDB::bind_method(
       D_METHOD("can_output_pixel_format", "channel", "pixel_format"),
       &AJADevice::can_output_pixel_format);
@@ -53,6 +58,8 @@ void AJADevice::setup(ULWord p_device_index) {
   _supports_10bit_ycbcr =
       card.features().CanDoFrameBufferFormat(NTV2_FBF_10BIT_YCBCR);
   _supports_abgr = card.features().CanDoFrameBufferFormat(NTV2_FBF_ABGR);
+  _supports_10bit_rgb =
+      card.features().CanDoFrameBufferFormat(NTV2_FBF_10BIT_RGB);
   _num_cscs = (int)card.features().GetNumCSCs();
 
   // Enumerate supported video formats
@@ -70,6 +77,24 @@ void AJADevice::setup(ULWord p_device_index) {
     d["frame_rate"] =
         ::GetFramesPerSecond(::GetNTV2FrameRateFromVideoFormat(fmt));
     _video_formats.push_back(d);
+  }
+
+  NTV2InputSourceSet input_sources;
+  NTV2DeviceGetSupportedInputSources(card.GetDeviceID(), input_sources,
+                                     NTV2_IOKINDS_ALL);
+  _input_sources.clear();
+  for (const NTV2InputSource input_source : input_sources) {
+    if (!NTV2_INPUT_SOURCE_IS_SDI(input_source) &&
+        !NTV2_INPUT_SOURCE_IS_HDMI(input_source)) {
+      continue;
+    }
+    Dictionary d;
+    d["id"] = (int64_t)input_source;
+    d["name"] =
+        aja::string_to_godot(NTV2InputSourceToString(input_source, true));
+    d["channel"] = (int64_t)NTV2InputSourceToChannel(input_source);
+    d["type"] = NTV2_INPUT_SOURCE_IS_HDMI(input_source) ? "HDMI" : "SDI";
+    _input_sources.push_back(d);
   }
 
   NTV2OutputDestinations destinations;
@@ -138,11 +163,42 @@ Array AJADevice::get_pixel_formats() const {
     abgr["name"] = "ABGR";
     formats.push_back(abgr);
   }
+  if (_supports_10bit_rgb) {
+    Dictionary rgb10;
+    rgb10["id"] = (int64_t)NTV2_FBF_10BIT_RGB;
+    rgb10["name"] = "10-bit RGB";
+    formats.push_back(rgb10);
+  }
   return formats;
 }
 
+Array AJADevice::get_input_sources() const { return _input_sources; }
+
 Array AJADevice::get_output_destinations() const {
   return _output_destinations;
+}
+
+bool AJADevice::can_input_pixel_format(int64_t p_input_source,
+                                       int64_t p_pixel_format) const {
+  if (p_input_source != aja::INPUT_SOURCE_AUTO) {
+    const NTV2InputSource source = (NTV2InputSource)p_input_source;
+    if (!NTV2_IS_VALID_INPUT_SOURCE(source)) {
+      return false;
+    }
+  }
+  if (p_pixel_format == aja::PIXEL_FORMAT_AUTO) {
+    return _supports_8bit_ycbcr || _supports_abgr || _supports_10bit_rgb;
+  }
+  if (p_pixel_format == aja::PIXEL_FORMAT_8BIT_YCBCR) {
+    return _supports_8bit_ycbcr;
+  }
+  if (p_pixel_format == aja::PIXEL_FORMAT_ABGR) {
+    return _supports_abgr;
+  }
+  if (p_pixel_format == aja::PIXEL_FORMAT_10BIT_RGB) {
+    return _supports_10bit_rgb;
+  }
+  return false;
 }
 
 bool AJADevice::can_output_pixel_format(int p_channel,
