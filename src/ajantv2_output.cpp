@@ -21,36 +21,39 @@ using namespace godot;
 AJAOutput::AJAOutput() { _output_mutex = memnew(Mutex); }
 
 AJAOutput::~AJAOutput() {
-  close();
+  _close_device();
   memdelete(_output_mutex);
   _output_mutex = nullptr;
 }
 
 void AJAOutput::_bind_methods() {
-  ClassDB::bind_method(
-      D_METHOD("open", "device", "channel", "video_format", "pixel_format"),
-      &AJAOutput::open, DEFVAL((int64_t)aja::PIXEL_FORMAT_AUTO));
-  ClassDB::bind_method(D_METHOD("close"), &AJAOutput::close);
-  ClassDB::bind_method(D_METHOD("is_open"), &AJAOutput::is_open);
+  ClassDB::bind_method(D_METHOD("start"), &AJAOutput::start);
+  ClassDB::bind_method(D_METHOD("stop"), &AJAOutput::stop);
+  ClassDB::bind_method(D_METHOD("is_running"), &AJAOutput::is_running);
   ClassDB::bind_method(D_METHOD("is_enabled"), &AJAOutput::is_enabled);
   ClassDB::bind_method(D_METHOD("set_enabled", "enabled"),
                        &AJAOutput::set_enabled);
-  ClassDB::bind_method(D_METHOD("get_device"), &AJAOutput::get_device);
-  ClassDB::bind_method(D_METHOD("set_device", "device"),
-                       &AJAOutput::set_device);
+  ClassDB::bind_method(D_METHOD("get_device_index"),
+                       &AJAOutput::get_device_index);
+  ClassDB::bind_method(D_METHOD("set_device_index", "device_index"),
+                       &AJAOutput::set_device_index);
   ClassDB::bind_method(D_METHOD("get_channel"), &AJAOutput::get_channel);
   ClassDB::bind_method(D_METHOD("set_channel", "channel"),
                        &AJAOutput::set_channel);
-  ClassDB::bind_method(D_METHOD("get_output_destination"),
-                       &AJAOutput::get_output_destination);
-  ClassDB::bind_method(D_METHOD("set_output_destination", "destination"),
-                       &AJAOutput::set_output_destination);
-  ClassDB::bind_method(D_METHOD("get_active_output_destination"),
-                       &AJAOutput::get_active_output_destination);
+  ClassDB::bind_method(D_METHOD("get_active_channel"),
+                       &AJAOutput::get_active_channel);
+  ClassDB::bind_method(D_METHOD("get_destination"),
+                       &AJAOutput::get_destination);
+  ClassDB::bind_method(D_METHOD("set_destination", "destination"),
+                       &AJAOutput::set_destination);
+  ClassDB::bind_method(D_METHOD("get_active_destination"),
+                       &AJAOutput::get_active_destination);
   ClassDB::bind_method(D_METHOD("get_video_format"),
                        &AJAOutput::get_video_format);
   ClassDB::bind_method(D_METHOD("set_video_format", "video_format"),
                        &AJAOutput::set_video_format);
+  ClassDB::bind_method(D_METHOD("get_active_video_format"),
+                       &AJAOutput::get_active_video_format);
   ClassDB::bind_method(D_METHOD("get_pixel_format"),
                        &AJAOutput::get_pixel_format);
   ClassDB::bind_method(D_METHOD("set_pixel_format", "pixel_format"),
@@ -60,30 +63,29 @@ void AJAOutput::_bind_methods() {
   ClassDB::bind_method(D_METHOD("get_texture"), &AJAOutput::get_texture);
   ClassDB::bind_method(D_METHOD("set_texture", "texture"),
                        &AJAOutput::set_texture);
-  ClassDB::bind_method(D_METHOD("get_width"), &AJAOutput::get_width);
-  ClassDB::bind_method(D_METHOD("get_height"), &AJAOutput::get_height);
+  ClassDB::bind_method(D_METHOD("get_frame_size"), &AJAOutput::get_frame_size);
 
   ClassDB::add_property("AJAOutput", {Variant::BOOL, "enabled"}, "set_enabled",
                         "is_enabled");
-  ClassDB::add_property(
-      "AJAOutput",
-      {Variant::OBJECT, "texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"},
-      "set_texture", "get_texture");
   ClassDB::add_property("AJAOutput",
-                        {Variant::INT, "device", PROPERTY_HINT_ENUM},
-                        "set_device", "get_device");
+                        {Variant::INT, "device_index", PROPERTY_HINT_ENUM},
+                        "set_device_index", "get_device_index");
+  ClassDB::add_property("AJAOutput",
+                        {Variant::INT, "destination", PROPERTY_HINT_ENUM},
+                        "set_destination", "get_destination");
   ClassDB::add_property("AJAOutput",
                         {Variant::INT, "channel", PROPERTY_HINT_ENUM},
                         "set_channel", "get_channel");
-  ClassDB::add_property("AJAOutput",
-                        {Variant::INT, "output_destination", PROPERTY_HINT_ENUM},
-                        "set_output_destination", "get_output_destination");
   ClassDB::add_property("AJAOutput",
                         {Variant::INT, "video_format", PROPERTY_HINT_ENUM},
                         "set_video_format", "get_video_format");
   ClassDB::add_property("AJAOutput",
                         {Variant::INT, "pixel_format", PROPERTY_HINT_ENUM},
                         "set_pixel_format", "get_pixel_format");
+  ClassDB::add_property(
+      "AJAOutput",
+      {Variant::OBJECT, "texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"},
+      "set_texture", "get_texture");
 }
 
 void AJAOutput::_ready() {
@@ -94,18 +96,18 @@ void AJAOutput::_ready() {
 
 void AJAOutput::_exit_tree() {
   _disconnect_frame_post_draw();
-  close();
+  stop();
 }
 
 void AJAOutput::_validate_property(PropertyInfo &p_property) const {
   const String name = p_property.name;
-  if (name == "device") {
+  if (name == "device_index") {
     p_property.hint = PROPERTY_HINT_ENUM;
     p_property.hint_string = _get_device_hint_string();
   } else if (name == "channel") {
     p_property.hint = PROPERTY_HINT_ENUM;
     p_property.hint_string = _get_channel_hint_string();
-  } else if (name == "output_destination") {
+  } else if (name == "destination") {
     p_property.hint = PROPERTY_HINT_ENUM;
     p_property.hint_string = _get_output_destination_hint_string();
   } else if (name == "video_format") {
@@ -117,37 +119,32 @@ void AJAOutput::_validate_property(PropertyInfo &p_property) const {
   }
 }
 
-bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
-                     int64_t p_pixel_format) {
-  close();
-  _device = p_device;
-  _channel = p_channel;
-  _video_format = (NTV2VideoFormat)p_video_format;
-  _pixel_format = p_pixel_format;
+bool AJAOutput::_open_device() {
+  _close_device();
 
-  if (!CNTV2DeviceScanner::GetDeviceAtIndex((ULWord)p_device, _card)) {
-    UtilityFunctions::printerr("[AJAOutput] Could not open device ", p_device);
+  if (!CNTV2DeviceScanner::GetDeviceAtIndex((ULWord)_device, _card)) {
+    UtilityFunctions::printerr("[AJAOutput] Could not open device ", _device);
     return false;
   }
 
   if (!_card.IsDeviceReady()) {
-    UtilityFunctions::printerr("[AJAOutput] Device ", p_device, " not ready");
-    close();
+    UtilityFunctions::printerr("[AJAOutput] Device ", _device, " not ready");
+    _close_device();
     return false;
   }
 
   if (!_card.features().CanDoPlayback()) {
-    UtilityFunctions::printerr("[AJAOutput] Device ", p_device,
+    UtilityFunctions::printerr("[AJAOutput] Device ", _device,
                                " does not support playback");
-    close();
+    _close_device();
     return false;
   }
 
   if (!_card.AcquireStreamForApplication(aja::kAppSignature,
                                          int32_t(AJAProcess::GetPid()))) {
     UtilityFunctions::printerr("[AJAOutput] Could not acquire device ",
-                               p_device);
-    close();
+                               _device);
+    _close_device();
     return false;
   }
   _acquired = true;
@@ -156,12 +153,19 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
   NTV2OutputDestinations supported_destinations;
   NTV2DeviceGetSupportedOutputDests(_card.GetDeviceID(),
                                     supported_destinations);
+  const int num_frame_stores = (int)_card.features().GetNumFrameStores();
+  if (_channel < -1 || _channel >= num_frame_stores) {
+    UtilityFunctions::printerr("[AJAOutput] Invalid output channel ",
+                               _channel);
+    _close_device();
+    return false;
+  }
   const bool automatic_destination =
-      _output_destination == aja::OUTPUT_DESTINATION_AUTO;
-  _active_output_destination =
-      automatic_destination
-          ? NTV2ChannelToOutputDestination(aja::index_to_channel(_channel))
-          : (NTV2OutputDestination)_output_destination;
+      _output_destination == aja::AUTO;
+  _active_output_destination = automatic_destination && _channel >= 0
+                                   ? NTV2ChannelToOutputDestination(
+                                         static_cast<NTV2Channel>(_channel))
+                                   : (NTV2OutputDestination)_output_destination;
   if (automatic_destination &&
       supported_destinations.find(_active_output_destination) ==
           supported_destinations.end()) {
@@ -182,16 +186,19 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
     UtilityFunctions::printerr("[AJAOutput] Device does not support output "
                                "destination ",
                                _output_destination);
-    close();
+    _close_device();
     return false;
   }
 
-  _active_channel =
+  const NTV2Channel destination_channel =
       NTV2OutputDestinationToChannel(_active_output_destination);
-  if ((int)_active_channel >= (int)_card.features().GetNumFrameStores()) {
+  _active_channel = _channel < 0 ? destination_channel
+                                 : static_cast<NTV2Channel>(_channel);
+  if (!NTV2_IS_VALID_CHANNEL(_active_channel) ||
+      (int)_active_channel >= num_frame_stores) {
     UtilityFunctions::printerr(
         "[AJAOutput] Output destination has no corresponding frame store");
-    close();
+    _close_device();
     return false;
   }
 
@@ -200,7 +207,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
   }
   if (NTV2_OUTPUT_DEST_IS_SDI(_active_output_destination) &&
       _card.features().HasBiDirectionalSDI()) {
-    _card.SetSDITransmitEnable(_active_channel, true);
+    _card.SetSDITransmitEnable(destination_channel, true);
     _card.WaitForOutputVerticalInterrupt(NTV2_CHANNEL1, 10);
   }
 
@@ -226,7 +233,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
       UtilityFunctions::printerr(
           "[AJAOutput] Device does not support an available output pixel "
           "format");
-      close();
+      _close_device();
       return false;
     }
   } else if (_pixel_format == aja::PIXEL_FORMAT_ABGR) {
@@ -235,7 +242,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
           "[AJAOutput] ABGR output requires device ABGR support and a CSC "
           "for channel ",
           _channel);
-      close();
+      _close_device();
       return false;
     }
     _active_pixel_format = NTV2_FBF_ABGR;
@@ -243,7 +250,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
     if (!supports_ycbcr8) {
       UtilityFunctions::printerr(
           "[AJAOutput] Device does not support 8-bit YCbCr output");
-      close();
+      _close_device();
       return false;
     }
     _active_pixel_format = NTV2_FBF_8BIT_YCBCR;
@@ -251,14 +258,14 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
     if (!supports_ycbcr10) {
       UtilityFunctions::printerr(
           "[AJAOutput] Device does not support 10-bit YCbCr output");
-      close();
+      _close_device();
       return false;
     }
     _active_pixel_format = NTV2_FBF_10BIT_YCBCR;
   } else {
     UtilityFunctions::printerr("[AJAOutput] Unsupported pixel format ",
                                _pixel_format);
-    close();
+    _close_device();
     return false;
   }
 
@@ -267,7 +274,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
     UtilityFunctions::printerr(
         "[AJAOutput] Device does not support video format ",
         (int64_t)_video_format);
-    close();
+    _close_device();
     return false;
   }
 
@@ -275,7 +282,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
                           NTV2_VANCMODE_OFF);
   if (!fd.IsValid()) {
     UtilityFunctions::printerr("[AJAOutput] Invalid format descriptor");
-    close();
+    _close_device();
     return false;
   }
   _width = (int)fd.GetRasterWidth();
@@ -290,7 +297,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
   _card.SetReference(NTV2_REFERENCE_FREERUN);
   if (NTV2_OUTPUT_DEST_IS_SDI(_active_output_destination)) {
     _card.SetSDIOutputStandard(
-        _active_channel, GetNTV2StandardFromVideoFormat(_video_format));
+        destination_channel, GetNTV2StandardFromVideoFormat(_video_format));
   }
 
   // Set up signal routing.
@@ -313,11 +320,12 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
                 video_output);
   _card.EnableChannel(_active_channel);
   _card.SubscribeOutputVerticalEvent(_active_channel);
+  _channel_configured = true;
 
   if (!_video_converter.prepare(_width, _height, _device_stride,
                                 transfer_bytes, _active_pixel_format)) {
     UtilityFunctions::printerr("[AJAOutput] Could not prepare video converter");
-    close();
+    _close_device();
     return false;
   }
 
@@ -335,7 +343,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
       UtilityFunctions::printerr(
           "[AJAOutput] Could not allocate or initialise DMA buffer ",
           (int64_t)i);
-      close();
+      _close_device();
       return false;
     }
     _transfer_buffer_locked[i] =
@@ -351,9 +359,9 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
   if (!_card.AutoCirculateInitForOutput(
           _active_channel, DEVICE_FRAME_COUNT, NTV2_AUDIOSYSTEM_INVALID, 0)) {
     UtilityFunctions::printerr(
-        "[AJAOutput] AutoCirculateInitForOutput failed for device ", p_device,
+        "[AJAOutput] AutoCirculateInitForOutput failed for device ", _device,
         " channel ", (int64_t)_active_channel);
-    close();
+    _close_device();
     return false;
   }
 
@@ -372,7 +380,7 @@ bool AJAOutput::open(int p_device, int p_channel, int64_t p_video_format,
   return true;
 }
 
-void AJAOutput::close() {
+void AJAOutput::_close_device() {
   {
     MutexLock lock(*_output_mutex);
     ++_readback_generation;
@@ -382,20 +390,23 @@ void AJAOutput::close() {
 
   if (_card.IsOpen()) {
     if (_acquired) {
-      _card.AutoCirculateStop(_active_channel);
+      if (_channel_configured) {
+        _card.AutoCirculateStop(_active_channel);
+        _card.UnsubscribeOutputVerticalEvent(_active_channel);
+        _card.DisableChannel(_active_channel);
+      }
       for (size_t i = 0; i < _transfer_buffers.size(); ++i) {
         if (_transfer_buffer_locked[i]) {
           _card.DMABufferUnlock(_transfer_buffers[i]);
         }
       }
-      _card.UnsubscribeOutputVerticalEvent(_active_channel);
-      _card.DisableChannel(_active_channel);
       _card.ReleaseStreamForApplication(aja::kAppSignature,
                                         int32_t(AJAProcess::GetPid()));
     }
     _card.Close();
   }
   _acquired = false;
+  _channel_configured = false;
   _transfer_buffer_locked.fill(false);
   for (NTV2Buffer &buffer : _transfer_buffers) {
     buffer.Deallocate();
@@ -419,38 +430,54 @@ void AJAOutput::close() {
   _height = 0;
 }
 
-bool AJAOutput::is_open() const { return _open; }
+bool AJAOutput::start() {
+  if (_open && _output_thread.is_valid() && _output_thread->is_started()) {
+    _enabled = true;
+    _connect_frame_post_draw();
+    return true;
+  }
+  _enabled = true;
+  if (!_open_device()) {
+    _enabled = false;
+    return false;
+  }
+  _start_output_thread();
+  if (_output_thread.is_null() || !_output_thread->is_started()) {
+    _enabled = false;
+    _close_device();
+    return false;
+  }
+  _connect_frame_post_draw();
+  return true;
+}
+
+void AJAOutput::stop() {
+  _enabled = false;
+  _disconnect_frame_post_draw();
+  _close_device();
+}
+
+bool AJAOutput::is_running() const {
+  return _open && _output_thread.is_valid() && _output_thread->is_started();
+}
 
 bool AJAOutput::is_enabled() const { return _enabled; }
 
 void AJAOutput::set_enabled(bool p_enabled) {
-  _enabled = p_enabled;
-  if (_enabled) {
-    if (!_open &&
-        !open(_device, _channel, (int64_t)_video_format, _pixel_format)) {
-      _enabled = false;
-      return;
-    }
-    _start_output_thread();
-    if (_output_thread.is_null() || !_output_thread->is_started()) {
-      _enabled = false;
-      close();
-      return;
-    }
-    _connect_frame_post_draw();
+  if (p_enabled) {
+    start();
   } else {
-    _disconnect_frame_post_draw();
-    close();
+    stop();
   }
 }
 
-int AJAOutput::get_device() const { return _device; }
+int AJAOutput::get_device_index() const { return _device; }
 
-void AJAOutput::set_device(int p_device) {
-  if (_device == p_device) {
+void AJAOutput::set_device_index(int p_device_index) {
+  if (_device == p_device_index) {
     return;
   }
-  _device = p_device;
+  _device = p_device_index;
   notify_property_list_changed();
   _restart_if_enabled();
 }
@@ -466,22 +493,26 @@ void AJAOutput::set_channel(int p_channel) {
   _restart_if_enabled();
 }
 
-int64_t AJAOutput::get_output_destination() const {
+int AJAOutput::get_active_channel() const {
+  return _open ? (int)_active_channel : (int)aja::AUTO;
+}
+
+int64_t AJAOutput::get_destination() const {
   return _output_destination;
 }
 
-void AJAOutput::set_output_destination(int64_t p_output_destination) {
-  if (_output_destination == p_output_destination) {
+void AJAOutput::set_destination(int64_t p_destination) {
+  if (_output_destination == p_destination) {
     return;
   }
-  _output_destination = p_output_destination;
+  _output_destination = p_destination;
   notify_property_list_changed();
   _restart_if_enabled();
 }
 
-int64_t AJAOutput::get_active_output_destination() const {
+int64_t AJAOutput::get_active_destination() const {
   return _open ? (int64_t)_active_output_destination
-               : (int64_t)aja::OUTPUT_DESTINATION_AUTO;
+               : (int64_t)aja::AUTO;
 }
 
 int64_t AJAOutput::get_video_format() const { return (int64_t)_video_format; }
@@ -493,6 +524,10 @@ void AJAOutput::set_video_format(int64_t p_video_format) {
   _video_format = (NTV2VideoFormat)p_video_format;
   notify_property_list_changed();
   _restart_if_enabled();
+}
+
+int64_t AJAOutput::get_active_video_format() const {
+  return _open ? (int64_t)_video_format : (int64_t)aja::AUTO;
 }
 
 int64_t AJAOutput::get_pixel_format() const { return _pixel_format; }
@@ -514,9 +549,7 @@ Ref<Texture2D> AJAOutput::get_texture() const { return _texture; }
 
 void AJAOutput::set_texture(Ref<Texture2D> p_texture) { _texture = p_texture; }
 
-int AJAOutput::get_width() const { return _width; }
-
-int AJAOutput::get_height() const { return _height; }
+Vector2i AJAOutput::get_frame_size() const { return Vector2i(_width, _height); }
 
 void AJAOutput::_on_frame_post_draw() {
   if (_enabled) {
@@ -812,32 +845,35 @@ void AJAOutput::_restart_if_enabled() {
     return;
   }
   _disconnect_frame_post_draw();
-  close();
-  if (!open(_device, _channel, (int64_t)_video_format, _pixel_format)) {
+  _close_device();
+  if (!_open_device()) {
     _enabled = false;
     return;
   }
   _start_output_thread();
   if (_output_thread.is_null() || !_output_thread->is_started()) {
     _enabled = false;
-    close();
+    _close_device();
     return;
   }
   _connect_frame_post_draw();
 }
 
 String AJAOutput::_get_device_hint_string() const {
-  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
-  if (!aja) {
+  AJAManager *manager = AJAManager::get_singleton();
+  if (!manager) {
     return "Device 0:0";
   }
-  const Array devices = aja->get_devices();
+  const Array devices = manager->get_devices();
   String hint;
   for (int i = 0; i < devices.size(); ++i) {
-    const Dictionary d = devices[i];
-    String name = d.get("display_name", String());
+    const Ref<AJADevice> device = devices[i];
+    if (device.is_null()) {
+      continue;
+    }
+    String name = device->get_name();
     if (name.is_empty()) {
-      name = d.get("model_name", String());
+      name = device->get_model();
     }
     if (name.is_empty()) {
       name = "Device " + String::num_int64(i);
@@ -846,31 +882,32 @@ String AJAOutput::_get_device_hint_string() const {
     if (!hint.is_empty()) {
       hint += ",";
     }
-    hint += name + ":" + String::num_int64(i);
+    hint += name + ":" + String::num_int64(device->get_index());
   }
   return hint.is_empty() ? "Device 0:0" : hint;
 }
 
 String AJAOutput::_get_channel_hint_string() const {
-  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
-  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
-  const int num_outputs =
-      device.is_valid() ? device->get_num_video_outputs() : 1;
-  String hint;
-  for (int i = 0; i < num_outputs; ++i) {
-    if (!hint.is_empty()) {
-      hint += ",";
-    }
+  AJAManager *manager = AJAManager::get_singleton();
+  Ref<AJADevice> device =
+      manager ? manager->get_device(_device) : Ref<AJADevice>();
+  const int channel_count =
+      device.is_valid() ? device->get_channel_count() : 0;
+  String hint = "Auto (match destination):" +
+                String::num_int64((int64_t)aja::AUTO);
+  for (int i = 0; i < channel_count; ++i) {
+    hint += ",";
     hint += "Channel " + String::num_int64(i + 1) + ":" + String::num_int64(i);
   }
-  return hint.is_empty() ? "Channel 1:0" : hint;
+  return hint;
 }
 
 String AJAOutput::_get_output_destination_hint_string() const {
   String hint = "Auto (from channel):" +
-                String::num_int64((int64_t)aja::OUTPUT_DESTINATION_AUTO);
-  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
-  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
+                String::num_int64((int64_t)aja::AUTO);
+  AJAManager *manager = AJAManager::get_singleton();
+  Ref<AJADevice> device =
+      manager ? manager->get_device(_device) : Ref<AJADevice>();
   if (device.is_null()) {
     return hint;
   }
@@ -890,8 +927,9 @@ String AJAOutput::_get_output_destination_hint_string() const {
 }
 
 String AJAOutput::_get_video_format_hint_string() const {
-  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
-  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
+  AJAManager *manager = AJAManager::get_singleton();
+  Ref<AJADevice> device =
+      manager ? manager->get_device(_device) : Ref<AJADevice>();
   if (device.is_null()) {
     return "1080p59.94:" + String::num_int64((int64_t)NTV2_FORMAT_1080p_5994_B);
   }
@@ -921,8 +959,9 @@ String AJAOutput::_get_video_format_hint_string() const {
 String AJAOutput::_get_pixel_format_hint_string() const {
   String hint = "Auto (prefer YUV8):" +
                 String::num_int64((int64_t)aja::PIXEL_FORMAT_AUTO);
-  AJAVideoSystems *aja = AJAVideoSystems::get_singleton();
-  Ref<AJADevice> device = aja ? aja->get_device(_device) : Ref<AJADevice>();
+  AJAManager *manager = AJAManager::get_singleton();
+  Ref<AJADevice> device =
+      manager ? manager->get_device(_device) : Ref<AJADevice>();
   if (device.is_null()) {
     hint += ",8-bit YCbCr (UYVY):" +
             String::num_int64((int64_t)aja::PIXEL_FORMAT_8BIT_YCBCR);
@@ -936,7 +975,8 @@ String AJAOutput::_get_pixel_format_hint_string() const {
   for (int i = 0; i < formats.size(); ++i) {
     const Dictionary format = formats[i];
     const int64_t id = format.get("id", (int64_t)aja::PIXEL_FORMAT_AUTO);
-    if (!device->can_output_pixel_format(_get_pixel_format_channel(), id)) {
+    if (!device->supports_output_pixel_format(_get_pixel_format_channel(),
+                                               id)) {
       continue;
     }
     String name = format.get("name", String());
@@ -947,12 +987,15 @@ String AJAOutput::_get_pixel_format_hint_string() const {
 }
 
 int AJAOutput::_get_pixel_format_channel() const {
-  if (_output_destination != aja::OUTPUT_DESTINATION_AUTO) {
+  if (_channel >= 0) {
+    return _channel;
+  }
+  if (_output_destination != aja::AUTO) {
     const NTV2OutputDestination destination =
         (NTV2OutputDestination)_output_destination;
     if (NTV2_IS_VALID_OUTPUT_DEST(destination)) {
       return (int)NTV2OutputDestinationToChannel(destination);
     }
   }
-  return _channel;
+  return 0;
 }

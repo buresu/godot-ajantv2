@@ -7,49 +7,43 @@
 
 using namespace godot;
 
-AJAVideoSystems *AJAVideoSystems::_singleton = nullptr;
+AJAManager *AJAManager::_singleton = nullptr;
 
-AJAVideoSystems::AJAVideoSystems() {
+AJAManager::AJAManager() {
   _singleton = this;
-  refresh();
+  scan_devices();
 }
 
-AJAVideoSystems::~AJAVideoSystems() {
+AJAManager::~AJAManager() {
   _clear_devices();
   _singleton = nullptr;
 }
 
-AJAVideoSystems *AJAVideoSystems::get_singleton() { return _singleton; }
+AJAManager *AJAManager::get_singleton() { return _singleton; }
 
-void AJAVideoSystems::_bind_methods() {
-  ClassDB::bind_method(D_METHOD("refresh"), &AJAVideoSystems::refresh);
+void AJAManager::_bind_methods() {
+  ClassDB::bind_method(D_METHOD("scan_devices"), &AJAManager::scan_devices);
   ClassDB::bind_method(D_METHOD("get_device_count"),
-                       &AJAVideoSystems::get_device_count);
-  ClassDB::bind_method(D_METHOD("get_devices"), &AJAVideoSystems::get_devices);
+                       &AJAManager::get_device_count);
+  ClassDB::bind_method(D_METHOD("get_devices"), &AJAManager::get_devices);
   ClassDB::bind_method(D_METHOD("get_device", "device_index"),
-                       &AJAVideoSystems::get_device);
-  ClassDB::bind_method(D_METHOD("get_video_formats", "device_index"),
-                       &AJAVideoSystems::get_video_formats);
-  ClassDB::bind_method(D_METHOD("get_pixel_formats", "device_index"),
-                       &AJAVideoSystems::get_pixel_formats);
-  ClassDB::bind_method(D_METHOD("get_input_sources", "device_index"),
-                       &AJAVideoSystems::get_input_sources);
-  ClassDB::bind_method(D_METHOD("get_output_destinations", "device_index"),
-                       &AJAVideoSystems::get_output_destinations);
+                       &AJAManager::get_device);
 
-  BIND_ENUM_CONSTANT(PIXEL_FORMAT_AUTO);
+  ClassDB::add_property("AJAManager", {Variant::INT, "device_count"}, "",
+                        "get_device_count");
+  ClassDB::add_property("AJAManager", {Variant::ARRAY, "devices"}, "",
+                        "get_devices");
+
+  BIND_CONSTANT(AUTO);
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_8BIT_YCBCR);
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_10BIT_YCBCR);
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_ABGR);
   BIND_ENUM_CONSTANT(PIXEL_FORMAT_10BIT_RGB);
-  BIND_ENUM_CONSTANT(INPUT_SOURCE_AUTO);
-  BIND_ENUM_CONSTANT(OUTPUT_DESTINATION_AUTO);
-  BIND_CONSTANT(VIDEO_FORMAT_AUTO);
 }
 
-void AJAVideoSystems::_clear_devices() { _devices.clear(); }
+void AJAManager::_clear_devices() { _devices.clear(); }
 
-void AJAVideoSystems::refresh() {
+void AJAManager::scan_devices() {
   _clear_devices();
 
   for (ULWord i = 0;; i++) {
@@ -64,41 +58,21 @@ void AJAVideoSystems::refresh() {
   }
 }
 
-int AJAVideoSystems::get_device_count() const { return _devices.size(); }
+int AJAManager::get_device_count() const {
+  return static_cast<int>(_devices.size());
+}
 
-Array AJAVideoSystems::get_devices() const {
+Array AJAManager::get_devices() const {
   Array result;
   for (int i = 0; i < _devices.size(); ++i) {
-    Dictionary d = _devices[i]->to_dictionary();
-    d["index"] = i;
-    result.push_back(d);
+    result.push_back(_devices[i]);
   }
   return result;
 }
 
-Ref<AJADevice> AJAVideoSystems::get_device(int p_index) const {
-  if (p_index < 0 || p_index >= _devices.size()) {
+Ref<AJADevice> AJAManager::get_device(int p_index) const {
+  if (p_index < 0 || p_index >= get_device_count()) {
     return Ref<AJADevice>();
   }
   return _devices[p_index];
-}
-
-Array AJAVideoSystems::get_video_formats(int p_device_index) const {
-  Ref<AJADevice> device = get_device(p_device_index);
-  return device.is_valid() ? device->get_video_formats() : Array();
-}
-
-Array AJAVideoSystems::get_pixel_formats(int p_device_index) const {
-  Ref<AJADevice> device = get_device(p_device_index);
-  return device.is_valid() ? device->get_pixel_formats() : Array();
-}
-
-Array AJAVideoSystems::get_input_sources(int p_device_index) const {
-  Ref<AJADevice> device = get_device(p_device_index);
-  return device.is_valid() ? device->get_input_sources() : Array();
-}
-
-Array AJAVideoSystems::get_output_destinations(int p_device_index) const {
-  Ref<AJADevice> device = get_device(p_device_index);
-  return device.is_valid() ? device->get_output_destinations() : Array();
 }

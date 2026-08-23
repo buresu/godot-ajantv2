@@ -14,20 +14,14 @@
 namespace godot {
 namespace aja {
 
+static constexpr int64_t AUTO = -1;
+
 enum PixelFormat {
-  PIXEL_FORMAT_AUTO = -1,
+  PIXEL_FORMAT_AUTO = AUTO,
   PIXEL_FORMAT_8BIT_YCBCR = NTV2_FBF_8BIT_YCBCR,
   PIXEL_FORMAT_10BIT_YCBCR = NTV2_FBF_10BIT_YCBCR,
   PIXEL_FORMAT_ABGR = NTV2_FBF_ABGR,
   PIXEL_FORMAT_10BIT_RGB = NTV2_FBF_10BIT_RGB,
-};
-
-enum InputSource {
-  INPUT_SOURCE_AUTO = -1,
-};
-
-enum OutputDestination {
-  OUTPUT_DESTINATION_AUTO = -1,
 };
 
 // App signature used when acquiring exclusive device access.
@@ -46,14 +40,7 @@ inline NTV2Channel index_to_channel(int p_index) {
   return static_cast<NTV2Channel>(p_index);
 }
 
-// Returns the NTV2InputSource for a given channel (SDI by default).
-inline NTV2InputSource channel_to_input_source(NTV2Channel p_channel) {
-  return ::NTV2ChannelToInputSource(p_channel, NTV2_IOKINDS_SDI);
-}
-
 } // namespace aja
 } // namespace godot
 
 VARIANT_ENUM_CAST(godot::aja::PixelFormat);
-VARIANT_ENUM_CAST(godot::aja::InputSource);
-VARIANT_ENUM_CAST(godot::aja::OutputDestination);

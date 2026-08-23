@@ -8,6 +8,7 @@
 #include <godot_cpp/core/property_info.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/vector2i.hpp>
 
 #include "ajantv2_common.hpp"
 
@@ -25,22 +26,20 @@ public:
   void _exit_tree() override;
   void _validate_property(PropertyInfo &p_property) const;
 
-  bool open(int p_device, int p_channel,
-            int64_t p_video_format = NTV2_FORMAT_UNKNOWN,
-            int64_t p_input_source = aja::INPUT_SOURCE_AUTO,
-            int64_t p_pixel_format = aja::PIXEL_FORMAT_AUTO);
-  void close();
-  bool is_open() const;
+  bool start();
+  void stop();
+  bool is_running() const;
 
   bool is_enabled() const;
   void set_enabled(bool p_enabled);
-  int get_device() const;
-  void set_device(int p_device);
+  int get_device_index() const;
+  void set_device_index(int p_device_index);
   int get_channel() const;
   void set_channel(int p_channel);
-  int64_t get_input_source() const;
-  void set_input_source(int64_t p_input_source);
-  int64_t get_active_input_source() const;
+  int get_active_channel() const;
+  int64_t get_source() const;
+  void set_source(int64_t p_source);
+  int64_t get_active_source() const;
   int64_t get_video_format() const;
   void set_video_format(int64_t p_video_format);
   int64_t get_active_video_format() const;
@@ -50,15 +49,16 @@ public:
   Ref<ImageTexture> get_texture() const;
   void set_texture(Ref<ImageTexture> p_texture);
   bool has_frame() const;
-  int get_width() const;
-  int get_height() const;
+  Vector2i get_frame_size() const;
 
 protected:
   static void _bind_methods();
 
 private:
+  bool _open_device();
+  void _close_device();
   void _capture_thread_loop();
-  void _start_capture_thread();
+  bool _start_capture_thread();
   void _stop_capture_thread();
   bool _is_thread_stop_requested() const;
   void _update_texture();
@@ -71,11 +71,11 @@ private:
 
   CNTV2Card _card;
   int _device = 0;
-  int _channel = 0;
-  int64_t _input_source = aja::INPUT_SOURCE_AUTO;
+  int _channel = -1;
+  int64_t _input_source = aja::AUTO;
   NTV2InputSource _active_input_source = NTV2_INPUTSOURCE_INVALID;
   NTV2Channel _active_channel = NTV2_CHANNEL1;
-  NTV2VideoFormat _video_format = NTV2_FORMAT_UNKNOWN;
+  int64_t _video_format = aja::AUTO;
   NTV2VideoFormat _active_video_format = NTV2_FORMAT_UNKNOWN;
   int64_t _pixel_format = aja::PIXEL_FORMAT_AUTO;
   NTV2PixelFormat _active_pixel_format = NTV2_FBF_INVALID;
@@ -85,6 +85,7 @@ private:
   size_t _transfer_bytes = 0;
   bool _open = false;
   bool _acquired = false;
+  bool _channel_configured = false;
   bool _enabled = false;
   bool _thread_stop_requested = false;
   bool _has_frame = false;

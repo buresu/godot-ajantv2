@@ -11,18 +11,19 @@ AJADevice::AJADevice() {}
 AJADevice::~AJADevice() {}
 
 void AJADevice::_bind_methods() {
-  ClassDB::bind_method(D_METHOD("get_device_index"),
-                       &AJADevice::get_device_index);
-  ClassDB::bind_method(D_METHOD("get_display_name"),
-                       &AJADevice::get_display_name);
-  ClassDB::bind_method(D_METHOD("get_model_name"), &AJADevice::get_model_name);
-  ClassDB::bind_method(D_METHOD("get_num_video_inputs"),
-                       &AJADevice::get_num_video_inputs);
-  ClassDB::bind_method(D_METHOD("get_num_video_outputs"),
-                       &AJADevice::get_num_video_outputs);
-  ClassDB::bind_method(D_METHOD("can_capture"), &AJADevice::can_capture);
-  ClassDB::bind_method(D_METHOD("can_playback"), &AJADevice::can_playback);
-  ClassDB::bind_method(D_METHOD("to_dictionary"), &AJADevice::to_dictionary);
+  ClassDB::bind_method(D_METHOD("get_index"), &AJADevice::get_index);
+  ClassDB::bind_method(D_METHOD("get_name"), &AJADevice::get_name);
+  ClassDB::bind_method(D_METHOD("get_model"), &AJADevice::get_model);
+  ClassDB::bind_method(D_METHOD("get_input_count"),
+                       &AJADevice::get_input_count);
+  ClassDB::bind_method(D_METHOD("get_output_count"),
+                       &AJADevice::get_output_count);
+  ClassDB::bind_method(D_METHOD("get_channel_count"),
+                       &AJADevice::get_channel_count);
+  ClassDB::bind_method(D_METHOD("supports_capture"),
+                       &AJADevice::supports_capture);
+  ClassDB::bind_method(D_METHOD("supports_playback"),
+                       &AJADevice::supports_playback);
   ClassDB::bind_method(D_METHOD("get_video_formats"),
                        &AJADevice::get_video_formats);
   ClassDB::bind_method(D_METHOD("get_pixel_formats"),
@@ -32,11 +33,25 @@ void AJADevice::_bind_methods() {
   ClassDB::bind_method(D_METHOD("get_output_destinations"),
                        &AJADevice::get_output_destinations);
   ClassDB::bind_method(
-      D_METHOD("can_input_pixel_format", "input_source", "pixel_format"),
-      &AJADevice::can_input_pixel_format);
+      D_METHOD("supports_input_pixel_format", "source", "pixel_format"),
+      &AJADevice::supports_input_pixel_format);
   ClassDB::bind_method(
-      D_METHOD("can_output_pixel_format", "channel", "pixel_format"),
-      &AJADevice::can_output_pixel_format);
+      D_METHOD("supports_output_pixel_format", "channel", "pixel_format"),
+      &AJADevice::supports_output_pixel_format);
+
+  ClassDB::add_property("AJADevice", {Variant::INT, "index"}, "", "get_index");
+  ClassDB::add_property("AJADevice", {Variant::STRING, "name"}, "", "get_name");
+  ClassDB::add_property("AJADevice", {Variant::STRING, "model"}, "", "get_model");
+  ClassDB::add_property("AJADevice", {Variant::INT, "input_count"}, "",
+                        "get_input_count");
+  ClassDB::add_property("AJADevice", {Variant::INT, "output_count"}, "",
+                        "get_output_count");
+  ClassDB::add_property("AJADevice", {Variant::INT, "channel_count"}, "",
+                        "get_channel_count");
+  ClassDB::add_property("AJADevice", {Variant::BOOL, "capture_supported"}, "",
+                        "supports_capture");
+  ClassDB::add_property("AJADevice", {Variant::BOOL, "playback_supported"}, "",
+                        "supports_playback");
 }
 
 void AJADevice::setup(ULWord p_device_index) {
@@ -51,6 +66,7 @@ void AJADevice::setup(ULWord p_device_index) {
   _model_name = aja::string_to_godot(card.GetModelName());
   _num_video_inputs = (int)card.features().GetNumVideoInputs();
   _num_video_outputs = (int)card.features().GetNumVideoOutputs();
+  _num_frame_stores = (int)card.features().GetNumFrameStores();
   _can_capture = card.features().CanDoCapture();
   _can_playback = card.features().CanDoPlayback();
   _supports_8bit_ycbcr =
@@ -116,30 +132,21 @@ void AJADevice::setup(ULWord p_device_index) {
   }
 }
 
-ULWord AJADevice::get_device_index() const { return _device_index; }
+int AJADevice::get_index() const { return (int)_device_index; }
 
-String AJADevice::get_display_name() const { return _display_name; }
+String AJADevice::get_name() const { return _display_name; }
 
-String AJADevice::get_model_name() const { return _model_name; }
+String AJADevice::get_model() const { return _model_name; }
 
-int AJADevice::get_num_video_inputs() const { return _num_video_inputs; }
+int AJADevice::get_input_count() const { return _num_video_inputs; }
 
-int AJADevice::get_num_video_outputs() const { return _num_video_outputs; }
+int AJADevice::get_output_count() const { return _num_video_outputs; }
 
-bool AJADevice::can_capture() const { return _can_capture; }
+int AJADevice::get_channel_count() const { return _num_frame_stores; }
 
-bool AJADevice::can_playback() const { return _can_playback; }
+bool AJADevice::supports_capture() const { return _can_capture; }
 
-Dictionary AJADevice::to_dictionary() const {
-  Dictionary d;
-  d["display_name"] = _display_name;
-  d["model_name"] = _model_name;
-  d["num_video_inputs"] = _num_video_inputs;
-  d["num_video_outputs"] = _num_video_outputs;
-  d["can_capture"] = _can_capture;
-  d["can_playback"] = _can_playback;
-  return d;
-}
+bool AJADevice::supports_playback() const { return _can_playback; }
 
 Array AJADevice::get_video_formats() const { return _video_formats; }
 
@@ -178,10 +185,10 @@ Array AJADevice::get_output_destinations() const {
   return _output_destinations;
 }
 
-bool AJADevice::can_input_pixel_format(int64_t p_input_source,
-                                       int64_t p_pixel_format) const {
-  if (p_input_source != aja::INPUT_SOURCE_AUTO) {
-    const NTV2InputSource source = (NTV2InputSource)p_input_source;
+bool AJADevice::supports_input_pixel_format(int64_t p_source,
+                                            int64_t p_pixel_format) const {
+  if (p_source != aja::AUTO) {
+    const NTV2InputSource source = (NTV2InputSource)p_source;
     if (!NTV2_IS_VALID_INPUT_SOURCE(source)) {
       return false;
     }
@@ -201,8 +208,8 @@ bool AJADevice::can_input_pixel_format(int64_t p_input_source,
   return false;
 }
 
-bool AJADevice::can_output_pixel_format(int p_channel,
-                                        int64_t p_pixel_format) const {
+bool AJADevice::supports_output_pixel_format(int p_channel,
+                                             int64_t p_pixel_format) const {
   if (p_pixel_format == aja::PIXEL_FORMAT_AUTO) {
     return _supports_8bit_ycbcr ||
            (_supports_abgr && p_channel >= 0 && p_channel < _num_cscs) ||

@@ -12,20 +12,20 @@
 
 using namespace godot;
 
-static AJAVideoSystems *aja_singleton = nullptr;
+static AJAManager *aja_singleton = nullptr;
 
 void initialize_godot_ajantv2_module(ModuleInitializationLevel p_level) {
   if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
     return;
   }
 
-  GDREGISTER_CLASS(AJAVideoSystems);
+  GDREGISTER_CLASS(AJAManager);
   GDREGISTER_CLASS(AJADevice);
   GDREGISTER_CLASS(AJAInput);
   GDREGISTER_CLASS(AJAOutput);
 
-  aja_singleton = memnew(AJAVideoSystems);
-  Engine::get_singleton()->register_singleton("AJAVideoSystems", aja_singleton);
+  aja_singleton = memnew(AJAManager);
+  Engine::get_singleton()->register_singleton("AJA", aja_singleton);
 }
 
 void uninitialize_godot_ajantv2_module(ModuleInitializationLevel p_level) {
@@ -34,7 +34,7 @@ void uninitialize_godot_ajantv2_module(ModuleInitializationLevel p_level) {
   }
 
   if (aja_singleton) {
-    Engine::get_singleton()->unregister_singleton("AJAVideoSystems");
+    Engine::get_singleton()->unregister_singleton("AJA");
     memdelete(aja_singleton);
     aja_singleton = nullptr;
   }

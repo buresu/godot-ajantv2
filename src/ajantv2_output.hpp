@@ -7,6 +7,7 @@
 #include <godot_cpp/core/property_info.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/vector2i.hpp>
 
 #include <array>
 #include <cstdint>
@@ -27,29 +28,29 @@ public:
   void _exit_tree() override;
   void _validate_property(PropertyInfo &p_property) const;
 
-  bool open(int p_device, int p_channel, int64_t p_video_format,
-            int64_t p_pixel_format = aja::PIXEL_FORMAT_AUTO);
-  void close();
-  bool is_open() const;
+  bool start();
+  void stop();
+  bool is_running() const;
 
   bool is_enabled() const;
   void set_enabled(bool p_enabled);
-  int get_device() const;
-  void set_device(int p_device);
+  int get_device_index() const;
+  void set_device_index(int p_device_index);
   int get_channel() const;
   void set_channel(int p_channel);
-  int64_t get_output_destination() const;
-  void set_output_destination(int64_t p_output_destination);
-  int64_t get_active_output_destination() const;
+  int get_active_channel() const;
+  int64_t get_destination() const;
+  void set_destination(int64_t p_destination);
+  int64_t get_active_destination() const;
   int64_t get_video_format() const;
   void set_video_format(int64_t p_video_format);
+  int64_t get_active_video_format() const;
   int64_t get_pixel_format() const;
   void set_pixel_format(int64_t p_pixel_format);
   int64_t get_active_pixel_format() const;
   Ref<Texture2D> get_texture() const;
   void set_texture(Ref<Texture2D> p_texture);
-  int get_width() const;
-  int get_height() const;
+  Vector2i get_frame_size() const;
 
 protected:
   static void _bind_methods();
@@ -58,6 +59,8 @@ private:
   static constexpr int DEVICE_FRAME_COUNT = 4;
   static constexpr int PREROLL_FRAME_COUNT = 3;
 
+  bool _open_device();
+  void _close_device();
   void _output_thread_loop();
   void _converter_thread_loop();
   void _start_output_thread();
@@ -82,8 +85,8 @@ private:
 
   CNTV2Card _card;
   int _device = 0;
-  int _channel = 0;
-  int64_t _output_destination = aja::OUTPUT_DESTINATION_AUTO;
+  int _channel = -1;
+  int64_t _output_destination = aja::AUTO;
   NTV2OutputDestination _active_output_destination =
       NTV2_OUTPUTDESTINATION_INVALID;
   NTV2Channel _active_channel = NTV2_CHANNEL1;
@@ -94,6 +97,7 @@ private:
   int _height = 0;
   bool _open = false;
   bool _acquired = false;
+  bool _channel_configured = false;
   bool _enabled = false;
   bool _thread_stop_requested = false;
   bool _frame_post_draw_connected = false;

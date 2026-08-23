@@ -18,21 +18,22 @@ public:
 
   void setup(ULWord p_device_index);
 
-  ULWord get_device_index() const;
-  String get_display_name() const;
-  String get_model_name() const;
-  int get_num_video_inputs() const;
-  int get_num_video_outputs() const;
-  bool can_capture() const;
-  bool can_playback() const;
-  Dictionary to_dictionary() const;
+  int get_index() const;
+  String get_name() const;
+  String get_model() const;
+  int get_input_count() const;
+  int get_output_count() const;
+  int get_channel_count() const;
+  bool supports_capture() const;
+  bool supports_playback() const;
   Array get_video_formats() const;
   Array get_pixel_formats() const;
   Array get_input_sources() const;
   Array get_output_destinations() const;
-  bool can_input_pixel_format(int64_t p_input_source,
-                              int64_t p_pixel_format) const;
-  bool can_output_pixel_format(int p_channel, int64_t p_pixel_format) const;
+  bool supports_input_pixel_format(int64_t p_source,
+                                   int64_t p_pixel_format) const;
+  bool supports_output_pixel_format(int p_channel,
+                                    int64_t p_pixel_format) const;
 
 protected:
   static void _bind_methods();
@@ -43,6 +44,7 @@ private:
   String _model_name;
   int _num_video_inputs = 0;
   int _num_video_outputs = 0;
+  int _num_frame_stores = 0;
   bool _can_capture = false;
   bool _can_playback = false;
   bool _supports_8bit_ycbcr = false;
